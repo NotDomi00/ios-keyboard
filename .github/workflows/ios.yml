@@ -1,1 +1,55 @@
+name: Build unsigned IPA
 
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project GlassKeys.xcodeproj \
+            -scheme GlassKeys \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tail -n 120
+
+      - name: Package IPA
+        shell: bash
+        run: |
+          mkdir -p out/Payload
+          cp -R "build/Build/Products/Release-iphoneos/GlassKeys.app" out/Payload/
+          cd out
+          zip -qr ../GlassKeys-unsigned.ipa Payload
+          cd ..
+          ls -lh GlassKeys-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlassKeys-unsigned-ipa
+          path: GlassKeys-unsigned.ipa
+          if-no-files-found: error
