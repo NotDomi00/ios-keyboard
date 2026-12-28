@@ -1,260 +1,173 @@
 import SwiftUI
-import UIKit
-
-final class KeyboardModel: ObservableObject {
-    @Published var items: [ClipItem] = []
-    @Published var folders: [String] = [ClipStore.defaultFolder]
-    @Published var showFavoritesOnly = false
-    @Published var selectedFolder: String?
-    @Published var requiresFullAccess = false
-    @Published var needsGlobeKey = false
-
-    var onInsert: ((ClipItem) -> Void)?
-    var onPasteNewest: (() -> Void)?
-    var onSpace: (() -> Void)?
-    var onDelete: (() -> Void)?
-    var onReturn: (() -> Void)?
-    var onNextKeyboard: (() -> Void)?
-
-    private let store = ClipStore.shared
-
-    func refresh() {
-        store.reload()
-        items = store.items
-        folders = store.folders
-    }
-
-    var visibleItems: [ClipItem] {
-        items
-            .filter { selectedFolder == nil || $0.folder == selectedFolder }
-            .filter { !showFavoritesOnly || $0.isFavorite }
-            .sorted { $0.createdAt > $1.createdAt }
-    }
-
-    var isEmpty: Bool { items.isEmpty }
-
-    func capture(text: String) {
-        store.addText(text, folder: selectedFolder)
-        refresh()
-    }
-
-    func capture(image: UIImage) {
-        store.addImage(image, folder: selectedFolder)
-        refresh()
-    }
-
-    func toggleFavorite(_ item: ClipItem) {
-        store.toggleFavorite(item)
-        refresh()
-    }
-
-    func cycleFolder() {
-        let options: [String?] = [nil] + folders.map { $0 as String? }
-        guard let current = options.firstIndex(of: selectedFolder) else {
-            selectedFolder = nil
-            return
-        }
-        selectedFolder = options[(current + 1) % options.count]
-    }
-
-    func pasteNewest() {
-        if let newest = visibleItems.first { onInsert?(newest) }
-    }
-}
 
 struct KeyboardRootView: View {
-    @ObservedObject var model: KeyboardModel
+    @ObservedObject var model: ClipboardModel
 
     var body: some View {
-        ZStack {
-            background
-            VStack(spacing: 8) {
-                topBar
-                if model.requiresFullAccess {
-                    notice("Turn on “Allow Full Access” in Settings › General › Keyboard › Keyboards › GlassKeys to record what you paste.")
-                } else if model.visibleItems.isEmpty {
-                    emptyState
-                } else {
-                    carousel
-                }
-                bottomBar
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
+        VStack(spacing: 8) {
+            topBar
+            cards
+            bottomBar
         }
-        .preferredColorScheme(.dark)
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .background(Color(white: 0.10))
     }
 
-    private var background: some View {
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            .overlay(
-                LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.03)],
-                               startPoint: .top, endPoint: .bottom)
-            )
-            .overlay(Color.black.opacity(0.35))
-            .ignoresSafeArea()
-    }
+    // MARK: - Top bar
 
     private var topBar: some View {
-        HStack(spacing: 8) {
-            Button { model.cycleFolder() } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: model.selectedFolder == nil ? "square.stack.3d.up" : "folder.fill")
-                    Text(model.selectedFolder ?? "Show All")
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(.snappy) { model.cycleFolder() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder.fill")
+                    Text(model.folderFilter ?? "Show All")
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
                 }
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 12)
-                .frame(height: 34)
+                .frame(height: 32)
             }
             .buttonStyle(.plain)
-            .glassPanel(cornerRadius: 17, interactive: true)
+            .glassPanel(cornerRadius: 16, interactive: true)
 
-            Spacer(minLength: 0)
+            Spacer()
 
-            Button { model.showFavoritesOnly.toggle() } label: {
-                Image(systemName: model.showFavoritesOnly ? "heart.fill" : "heart")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(model.showFavoritesOnly ? Color.pink : Color.white)
-                    .frame(width: 34, height: 34)
+            Button {
+                withAnimation(.snappy) { model.favouritesOnly.toggle() }
+            } label: {
+                Image(systemName: model.favouritesOnly ? "heart.fill" : "heart")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .glassPanel(cornerRadius: 17, interactive: true)
+            .glassCircle()
         }
     }
 
-    private var carousel: some View {
+    // MARK: - Cards
+
+    private var cards: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(model.visibleItems) { item in
-                    ClipCard(item: item) { model.onInsert?(item) } onToggleFavorite: {
-                        model.toggleFavorite(item)
+            if model.visible.isEmpty {
+                Text(model.favouritesOnly ? "No favourite notes pasted." : "No notes pasted.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 300, height: 150)
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(model.visible) { item in
+                        card(item)
                     }
                 }
             }
-            .padding(.horizontal, 2)
         }
-        .frame(height: 172)
-        .scrollTargetBehavior(.viewAligned)
     }
 
-    private var emptyState: some View {
-        notice(model.showFavoritesOnly ? "No favourite notes pasted." : "No notes pasted.")
+    private func card(_ item: ClipItem) -> some View {
+        Button {
+            model.insert(item)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: item.kind.symbolName).font(.system(size: 9, weight: .semibold))
+                    Text(dateText(item.createdAt)).font(.caption2.weight(.semibold))
+                    Spacer(minLength: 0)
+                    if item.isFavorite {
+                        Image(systemName: "heart.fill").font(.system(size: 9))
+                    }
+                }
+                .foregroundStyle(.white.opacity(0.55))
+
+                Spacer(minLength: 0)
+
+                Text(item.preview)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(5)
+                    .multilineTextAlignment(.leading)
+
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(width: 124, height: 118, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(item.tagColor?.swatch.opacity(0.7) ?? Color.white.opacity(0.10),
+                                    lineWidth: item.tagColor == nil ? 0.7 : 1.4)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                model.toggleFavorite(item)
+            } label: {
+                Label(item.isFavorite ? "Unfavourite" : "Add to favourites", systemImage: "heart")
+            }
+            Button(role: .destructive) {
+                model.delete(item)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
     }
 
-    private func notice(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote.weight(.semibold))
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .glassPanel(cornerRadius: 22)
+    private func dateText(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM"
+        return f.string(from: date)
     }
+
+    // MARK: - Bottom bar
 
     private var bottomBar: some View {
         HStack(spacing: 8) {
-            if model.needsGlobeKey {
-                KeyButton(systemName: "globe") { model.onNextKeyboard?() }
+            // globe
+            Button {
+                model.advanceKeyboard()
+            } label: {
+                Image(systemName: "globe").font(.system(size: 17, weight: .semibold))
             }
-            KeyButton(systemName: "doc.on.clipboard") { model.onPasteNewest?() }
-            KeyButton(title: "space", wide: true) { model.onSpace?() }
-            KeyButton(systemName: "delete.left") { model.onDelete?() }
-            KeyButton(title: "return", accent: true) { model.onReturn?() }
-        }
-    }
-}
+            .buttonStyle(KeyCapStyle(minWidth: 52, height: 46))
 
-struct ClipCard: View {
-    let item: ClipItem
-    let onTap: () -> Void
-    let onToggleFavorite: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 4) {
-                    Image(systemName: item.kind.symbolName).font(.caption2)
-                    Text(item.kind.title).font(.caption2.weight(.semibold))
-                    Spacer(minLength: 0)
-                    Text(item.createdAt, format: .dateTime.day().month(.abbreviated))
-                        .font(.caption2)
-                }
-                .foregroundStyle(.white.opacity(0.6))
-
-                Group {
-                    if item.kind == .image, let img = ClipStore.shared.image(for: item) {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    } else {
-                        Text(item.text)
-                            .font(.footnote)
-                            .lineLimit(6)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // clipboard — insert newest
+            Button {
+                model.insertNewest()
+            } label: {
+                Image(systemName: "doc.on.clipboard").font(.system(size: 17, weight: .semibold))
             }
-            .padding(10)
-            .frame(width: 150, height: 150)
-            .foregroundStyle(.white)
-        }
-        .buttonStyle(.plain)
-        .glassPanel(cornerRadius: 22, tint: item.tagColor?.swatch.opacity(0.4), interactive: true)
-        .overlay(alignment: .topTrailing) {
-            if item.isFavorite {
-                Image(systemName: "heart.fill")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.pink)
-                    .padding(6)
+            .buttonStyle(KeyCapStyle(minWidth: 52, height: 46))
+
+            // space
+            Button {
+                ClipboardBridge.shared.controller?.textDocumentProxy.insertText(" ")
+            } label: {
+                Text("space")
             }
-        }
-        .onLongPressGesture { onToggleFavorite() }
-    }
-}
+            .buttonStyle(KeyCapStyle(height: 46))
 
-struct KeyButton: View {
-    let title: String?
-    let systemName: String?
-    let wide: Bool
-    let accent: Bool
-    let action: () -> Void
-
-    init(title: String? = nil,
-         systemName: String? = nil,
-         wide: Bool = false,
-         accent: Bool = false,
-         action: @escaping () -> Void) {
-        self.title = title
-        self.systemName = systemName
-        self.wide = wide
-        self.accent = accent
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                if let systemName {
-                    Image(systemName: systemName).font(.system(size: 18, weight: .semibold))
-                }
-                if let title {
-                    Text(title).font(.system(size: 15, weight: .semibold))
-                }
+            // backspace
+            Button {
+                ClipboardBridge.shared.controller?.textDocumentProxy.deleteBackward()
+            } label: {
+                Image(systemName: "delete.left").font(.system(size: 17, weight: .semibold))
             }
-            .foregroundStyle(accent ? Color.white : Color.white.opacity(0.9))
-            .frame(maxWidth: wide ? .infinity : nil)
-            .frame(width: wide ? nil : 54, height: 46)
+            .buttonStyle(KeyCapStyle(minWidth: 52, height: 46))
+
+            // return
+            Button {
+                ClipboardBridge.shared.controller?.textDocumentProxy.insertText("\n")
+            } label: {
+                Image(systemName: "return").font(.system(size: 17, weight: .semibold))
+            }
+            .buttonStyle(KeyCapStyle(minWidth: 52, height: 46))
         }
-        .buttonStyle(.plain)
-        .glassPanel(cornerRadius: 16,
-                    tint: accent ? Color.accentColor.opacity(0.8) : nil,
-                    interactive: true)
     }
 }
