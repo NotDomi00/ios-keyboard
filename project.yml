@@ -1,7 +1,7 @@
 name: GlassKeys
 
 options:
-  bundleIdPrefix: com.example
+  bundleIdPrefix: com.domi.glasskeys
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
@@ -30,7 +30,7 @@ targets:
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.glasskeys
+        PRODUCT_BUNDLE_IDENTIFIER: com.domi.glasskeys
         PRODUCT_NAME: GlassKeys
         INFOPLIST_FILE: App/Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/GlassKeys.entitlements
@@ -53,7 +53,7 @@ targets:
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.glasskeys.keyboard
+        PRODUCT_BUNDLE_IDENTIFIER: com.domi.glasskeys.keyboard
         PRODUCT_NAME: GlassKeysKeyboard
         INFOPLIST_FILE: Keyboard/Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/GlassKeysKeyboard.entitlements
