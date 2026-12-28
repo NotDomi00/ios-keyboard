@@ -11,15 +11,27 @@ final class LibraryModel: ObservableObject {
     @Published var filterDate: DateFilter = .any
     @Published var favoritesOnly = false
 
+    /// Set once the first-run tutorial has been dismissed.
+    @AppStorage("glasskeys.hasSeenOnboarding") var hasSeenOnboarding = false
+
     private let store = ClipStore.shared
 
-    init() { refresh() }
+    init() {
+        refresh()
+        NotificationCenter.default.addObserver(
+            forName: ClipStore.didChangeNote, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refresh()
+        }
+    }
 
     func refresh() {
         store.reload()
         items = store.items
         folders = store.folders
     }
+
+    var isSharedWithKeyboard: Bool { store.isShared }
 
     var visible: [ClipItem] {
         items
@@ -34,16 +46,36 @@ final class LibraryModel: ObservableObject {
             .sorted { $0.createdAt > $1.createdAt }
     }
 
+    /// True when any filter is narrowing the list (drives the "clear" chip).
+    var hasActiveFilter: Bool {
+        filterKind != nil || filterTag != nil || filterFolder != nil
+            || filterDate != .any || favoritesOnly || !searchText.isEmpty
+    }
+
     func count(in folder: String) -> Int { items.filter { $0.folder == folder }.count }
+    func count(of kind: ClipKind) -> Int { items.filter { $0.kind == kind }.count }
+
     func delete(_ item: ClipItem) { store.delete(item); refresh() }
     func toggleFavorite(_ item: ClipItem) { store.toggleFavorite(item); refresh() }
     func setTag(_ tag: TagColor?, _ item: ClipItem) { store.setTag(tag, for: item); refresh() }
     func move(_ item: ClipItem, to folder: String) { store.move(item, toFolder: folder); refresh() }
+    func setText(_ text: String, _ item: ClipItem) { store.setText(text, for: item); refresh() }
+
     func addFolder(_ name: String) { store.ensureFolder(name); refresh() }
     func renameFolder(_ old: String, to newName: String) { store.renameFolder(old, to: newName); refresh() }
     func deleteFolder(_ name: String) { store.deleteFolder(name); refresh() }
-    func addText(_ text: String) { store.addText(text, folder: filterFolder); refresh() }
-    func addImage(_ image: UIImage) { store.addImage(image, folder: filterFolder); refresh() }
+
+    func addText(_ text: String, folder: String? = nil) { store.addText(text, folder: folder ?? filterFolder); refresh() }
+    func addImage(_ image: UIImage, caption: String = "") {
+        store.addImage(image, folder: filterFolder, caption: caption); refresh()
+    }
+
+    /// Tapping a Smart Folder tile: filter the grid by that type.
+    func selectKind(_ kind: ClipKind?) {
+        filterKind = kind
+        filterDate = .any
+        favoritesOnly = false
+    }
 
     func clearFilters() {
         filterKind = nil
@@ -53,6 +85,8 @@ final class LibraryModel: ObservableObject {
         favoritesOnly = false
         searchText = ""
     }
+
+    func image(for item: ClipItem) -> UIImage? { store.image(for: item) }
 
     enum DateFilter: String, CaseIterable, Identifiable {
         case any, today, yesterday, thisWeek, lastWeek, last30, last90
@@ -68,6 +102,18 @@ final class LibraryModel: ObservableObject {
             case .lastWeek: return "Last week"
             case .last30: return "Last 30 days"
             case .last90: return "Last 90 days"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .any: return "infinity"
+            case .today: return "sun.max"
+            case .yesterday: return "moon"
+            case .thisWeek: return "calendar"
+            case .lastWeek: return "calendar.badge.clock"
+            case .last30: return "calendar.badge.plus"
+            case .last90: return "calendar.circle"
             }
         }
 
