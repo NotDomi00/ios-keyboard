@@ -12,7 +12,7 @@ struct ClipLibrary: Codable {
 /// (so the keyboard always works, even with free / App-Group-less signing).
 final class ClipStore {
     static let shared = ClipStore()
-    static let appGroupID = "group.com.example.glasskeys"
+    static let appGroupID = "group.com.domi.glasskeys"
     static let defaultFolder = "Default"
 
     private let fm = FileManager.default
