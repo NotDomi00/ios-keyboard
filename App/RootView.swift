@@ -7,6 +7,7 @@ struct RootView: View {
     @State private var showFilters = false
     @State private var showAdd = false
     @State private var showSearch = false
+    @State private var showSettings = false
 
     enum Tab { case clips, folders }
 
@@ -15,14 +16,26 @@ struct RootView: View {
     }
 
     var body: some View {
+        Group {
+            if model.hasSeenOnboarding {
+                main
+            } else {
+                OnboardingView().environmentObject(model)
+            }
+        }
+        .animation(.snappy, value: model.hasSeenOnboarding)
+    }
+
+    private var main: some View {
         ZStack {
             background
             VStack(spacing: 14) {
                 header
                 if showSearch { searchField }
                 infoBanner
+                activeFilterChip
                 Group {
-                    if tab == .clips { clipsGrid } else { FoldersView() }
+                    if tab == .clips { clipsGrid } else { FoldersView().environmentObject(model) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -32,6 +45,7 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom) { tabBar }
         .sheet(isPresented: $showFilters) { FiltersView().environmentObject(model) }
         .sheet(isPresented: $showAdd) { AddNoteView().environmentObject(model) }
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
         .preferredColorScheme(.dark)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             model.refresh()
@@ -44,9 +58,12 @@ struct RootView: View {
             .ignoresSafeArea()
     }
 
+    // MARK: - Top bar
+
     private var header: some View {
         HStack(spacing: 10) {
             roundButton("slider.horizontal.3") { showFilters = true }
+            roundButton("gearshape") { showSettings = true }
             Spacer()
             roundButton("magnifyingglass") { withAnimation(.snappy) { showSearch.toggle() } }
             roundButton("plus") { showAdd = true }
@@ -57,10 +74,11 @@ struct RootView: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
-        .glassPanel(cornerRadius: 22, interactive: true)
+        .glassCircle()
     }
 
     private var searchField: some View {
@@ -93,21 +111,68 @@ struct RootView: View {
             }
             Spacer()
         }
-        .padding(14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .glassPanel(cornerRadius: 22)
     }
+
+    /// The blue "Default ×" pill from the reference keyboard — shown whenever a filter is on.
+    @ViewBuilder
+    private var activeFilterChip: some View {
+        if model.hasActiveFilter {
+            HStack(spacing: 8) {
+                chip
+                Spacer()
+            }
+        }
+    }
+
+    private var chip: some View {
+        HStack(spacing: 8) {
+            Text(chipTitle)
+                .font(.caption.weight(.semibold))
+            Button {
+                withAnimation(.snappy) { model.clearFilters() }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(5)
+                    .background(Circle().fill(Color.white.opacity(0.22)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.accentColor.opacity(0.22))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.accentColor.opacity(0.5), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private var chipTitle: String {
+        if let kind = model.filterKind { return kind.title }
+        if let folder = model.filterFolder { return folder }
+        if let tag = model.filterTag { return tag.title }
+        if model.filterDate != .any { return model.filterDate.title }
+        if model.favoritesOnly { return "Favourites" }
+        return "Filtered"
+    }
+
+    // MARK: - Grid
 
     private var clipsGrid: some View {
         ScrollView {
             if model.visible.isEmpty {
-                Text(model.items.isEmpty ? "No notes pasted." : "No notes match these filters.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 60)
+                emptyState
             } else {
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(model.visible) { item in
-                        AppClipCard(item: item)
+                        NoteCard(item: item)
+                            .environmentObject(model)
                     }
                 }
                 .padding(.bottom, 90)
@@ -116,101 +181,48 @@ struct RootView: View {
         .scrollIndicators(.hidden)
     }
 
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: model.favoritesOnly ? "heart" : "tray")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text(model.favoritesOnly ? "No favourite notes pasted." : "No notes pasted.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 90)
+    }
+
+    // MARK: - Tab bar
+
     private var tabBar: some View {
-        HStack(spacing: 6) {
-            tabButton(.clips, title: "Clipboards", systemName: "square.grid.2x2.fill")
-            tabButton(.folders, title: "Folders", systemName: "folder.fill.badge.plus")
+        HStack(spacing: 0) {
+            tabButton("square.grid.2x2.fill", "Clipboards", .clips)
+            tabButton("folder.fill", "Folders", .folders)
         }
         .padding(6)
-        .glassPanel(cornerRadius: 30, interactive: true)
-        .padding(.bottom, 4)
+        .glassPanel(cornerRadius: 30)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
     }
 
-    private func tabButton(_ value: Tab, title: String, systemName: String) -> some View {
-        Button { tab = value } label: {
+    private func tabButton(_ symbol: String, _ title: String, _ value: Tab) -> some View {
+        Button {
+            withAnimation(.snappy) { tab = value }
+        } label: {
             VStack(spacing: 3) {
-                Image(systemName: systemName).font(.system(size: 17, weight: .semibold))
+                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
                 Text(title).font(.caption2.weight(.semibold))
             }
-            .foregroundStyle(tab == value ? Color.blue : Color.white.opacity(0.6))
+            .foregroundStyle(tab == value ? Color.accentColor : Color.secondary)
             .frame(maxWidth: .infinity)
-            .frame(height: 52)
+            .frame(height: 50)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(tab == value ? Color.accentColor.opacity(0.16) : Color.clear)
+            )
         }
         .buttonStyle(.plain)
-    }
-}
-
-struct AppClipCard: View {
-    @EnvironmentObject var model: LibraryModel
-    let item: ClipItem
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: item.kind.symbolName).font(.caption2)
-                Text(item.createdAt, format: .dateTime.day().month(.abbreviated))
-                    .font(.footnote.weight(.semibold))
-                Spacer(minLength: 0)
-                if item.isFavorite {
-                    Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.pink)
-                }
-                Circle()
-                    .fill(item.tagColor?.swatch ?? Color.white)
-                    .frame(width: 16, height: 16)
-            }
-            .foregroundStyle(.secondary)
-
-            Group {
-                if item.kind == .image, let img = ClipStore.shared.image(for: item) {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 110)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else {
-                    Text(item.text)
-                        .font(.subheadline)
-                        .lineLimit(6)
-                        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-                }
-            }
-
-            HStack {
-                Menu {
-                    Button(item.isFavorite ? "Remove favourite" : "Add to favourites") {
-                        model.toggleFavorite(item)
-                    }
-                    Divider()
-                    Button("Clear colour tag") { model.setTag(nil, item) }
-                    ForEach(TagColor.allCases) { tag in
-                        Button(tag.title) { model.setTag(tag, item) }
-                    }
-                    Divider()
-                    ForEach(model.folders, id: \.self) { folder in
-                        Button("Move to \(folder)") { model.move(item, to: folder) }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 34, height: 34)
-                }
-                .glassPanel(cornerRadius: 17, interactive: true)
-                Spacer()
-                Button { model.delete(item) } label: {
-                    Image(systemName: "trash")
-                        .foregroundStyle(.red)
-                        .frame(width: 34, height: 34)
-                }
-                .buttonStyle(.plain)
-                .glassPanel(cornerRadius: 17, interactive: true)
-            }
-        }
-        .padding(12)
-        .background(Color.white.opacity(0.06),
-                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(Color.white.opacity(0.08))
-        )
     }
 }
