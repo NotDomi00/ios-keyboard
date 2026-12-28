@@ -1,7 +1,7 @@
 name: GlassKeys
 
 options:
-  bundleIdPrefix: com.domi.glasskeys
+  bundleIdPrefix: com.domi
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
@@ -26,7 +26,6 @@ targets:
       - path: App
         excludes:
           - "Info.plist"
-          - "App.entitlements"
       - path: Shared
     settings:
       base:
@@ -49,7 +48,6 @@ targets:
       - path: Keyboard
         excludes:
           - "Info.plist"
-          - "Keyboard.entitlements"
       - path: Shared
     settings:
       base:
