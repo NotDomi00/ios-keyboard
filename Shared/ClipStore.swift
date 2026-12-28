@@ -8,12 +8,15 @@ struct ClipLibrary: Codable {
 }
 
 /// On-disk library. No item limit.
-/// Uses the App Group container if one is available, otherwise the target's own Documents folder
-/// (so the keyboard always works, even with free / App-Group-less signing).
 final class ClipStore {
     static let shared = ClipStore()
     static let appGroupID = "group.com.domi.glasskeys"
     static let defaultFolder = "Default"
+
+    /// Posted (Darwin notification) whenever anything changes, so the keyboard can refresh
+    /// while the companion app edits the same library.
+    static let didChangeNote = Notification.Name("com.domi.glasskeys.libraryChanged")
+    private static let darwinChangeName = "com.domi.glasskeys.libraryChanged" as CFString
 
     private let fm = FileManager.default
     private let lock = NSRecursiveLock()
@@ -35,6 +38,9 @@ final class ClipStore {
     let mediaURL: URL
     private var indexURL: URL { rootURL.appendingPathComponent("clips.json") }
 
+    /// True when both processes can reach the same file (needs a paid-signing App Group).
+    let isShared: Bool
+
     private(set) var items: [ClipItem] = []
     private(set) var folders: [String] = [ClipStore.defaultFolder]
 
@@ -42,11 +48,20 @@ final class ClipStore {
         var base = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         if let group = fm.containerURL(forSecurityApplicationGroupIdentifier: ClipStore.appGroupID) {
             base = group
+            isShared = true
+        } else {
+            isShared = false
         }
         rootURL = base.appendingPathComponent("GlassKeys", isDirectory: true)
         mediaURL = rootURL.appendingPathComponent("media", isDirectory: true)
         try? fm.createDirectory(at: mediaURL, withIntermediateDirectories: true)
         reload()
+
+        DistributedNotificationCenter.default().addObserver(
+            forName: ClipStore.didChangeNote, object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.reload()
+        }
     }
 
     // MARK: - Disk
@@ -63,6 +78,9 @@ final class ClipStore {
         let lib = ClipLibrary(items: items, folders: folders)
         guard let data = try? encoder.encode(lib) else { return }
         try? data.write(to: indexURL, options: .atomic)
+        DistributedNotificationCenter.default().postNotificationName(
+            ClipStore.didChangeNote, object: nil, userInfo: nil, deliverImmediately: true
+        )
     }
 
     // MARK: - Adding
@@ -85,7 +103,7 @@ final class ClipStore {
     }
 
     @discardableResult
-    func addImage(_ image: UIImage, folder: String? = nil) -> ClipItem? {
+    func addImage(_ image: UIImage, folder: String? = nil, caption: String = "") -> ClipItem? {
         guard let data = ClipStore.encoded(image: image) else { return nil }
         let hash = ClipStore.hash(data)
         lock.lock(); defer { lock.unlock() }
@@ -100,7 +118,7 @@ final class ClipStore {
         } catch {
             return nil
         }
-        var item = ClipItem(kind: .image, text: "", imageFileName: name, contentHash: hash)
+        var item = ClipItem(kind: .image, text: caption, imageFileName: name, contentHash: hash)
         item.id = id
         item.folder = resolvedFolder(folder)
         items.append(item)
@@ -137,6 +155,10 @@ final class ClipStore {
     func toggleFavorite(_ item: ClipItem) { update(item) { $0.isFavorite.toggle() } }
     func setTag(_ tag: TagColor?, for item: ClipItem) { update(item) { $0.tagColor = tag } }
     func move(_ item: ClipItem, toFolder folder: String) { update(item) { $0.folder = folder } }
+    func setText(_ text: String, for item: ClipItem) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        update(item) { $0.text = trimmed; $0.kind = ClipStore.kind(for: $0, text: trimmed) }
+    }
 
     // MARK: - Folders
 
@@ -176,6 +198,12 @@ final class ClipStore {
     static func looksLikeLink(_ text: String) -> Bool {
         guard !text.contains(" "), text.count > 6, let url = URL(string: text) else { return false }
         return url.scheme == "http" || url.scheme == "https"
+    }
+
+    /// Re-derive the kind after the text changes (image stays image).
+    static func kind(for item: ClipItem, text: String) -> ClipKind {
+        if item.imageFileName != nil { return .image }
+        return looksLikeLink(text) ? .link : .text
     }
 
     static func hash(_ data: Data) -> String {
